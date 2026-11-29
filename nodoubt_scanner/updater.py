@@ -511,8 +511,10 @@ def _member_target(name: str, dest_root: Path, layout: Layout) -> Path:
 
 
 def _rename(src: Path, dst: Path) -> None:
+    # Windows can keep a folder busy for a while after its program exits,
+    # longer with antivirus scanning. Five seconds was not always enough.
     last: Exception | None = None
-    for _ in range(20):
+    for _ in range(120):
         try:
             src.rename(dst)
             return

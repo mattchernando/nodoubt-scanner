@@ -1,8 +1,17 @@
-"""Webcam preview source. Tests use a fake; the app uses OpenCV."""
+"""Webcam preview source. Tests use a fake; the app uses OpenCV.
+
+Frames are read on a background thread. Reading blocks until the camera has
+a frame, which is 33 ms at 30 frames a second and far longer when a camera
+is slow, and the window froze for that long on every tick when it read
+frames itself. ``read`` hands over the newest frame, or None when nothing
+new has arrived since the last call.
+"""
 
 from __future__ import annotations
 
 import os
+import threading
+import time
 from typing import Protocol
 
 import cv2
@@ -41,10 +50,25 @@ def exposure_auto_values(backend: str) -> tuple[float, float]:
     return (0.0, 1.0)
 
 
+def request_compressed_video(cap) -> None:
+    """Ask a DirectShow camera for MJPG.
+
+    Uncompressed video does not fit through USB 2 at high resolution, so a
+    webcam asked for 1920 x 1080 without this delivers about 5 frames a
+    second. MJPG gives 30. A camera that has no MJPG mode ignores the request.
+    """
+    cap.set(cv2.CAP_PROP_FOURCC, float(cv2.VideoWriter_fourcc(*"MJPG")))
+
+
 def apply_capture_settings(cap, settings: CameraSettings, backend: str) -> None:
     """Push resolution, exposure, and focus onto an OpenCV capture."""
+    if backend == "dshow":
+        request_compressed_video(cap)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, float(settings.width))
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, float(settings.height))
+    if backend == "dshow":
+        # Some drivers fall back to uncompressed video when the size changes.
+        request_compressed_video(cap)
     manual, auto = exposure_auto_values(backend)
     if settings.exposure_auto:
         cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, auto)
@@ -63,6 +87,13 @@ class OpenCVCamera:
         self.max_index = max_index
         self.backend = "dshow" if os.name == "nt" else "any"
         self._cap = None
+        # Guards the capture object. The reader holds it while it waits for
+        # a frame, so settings changes land between frames.
+        self._lock = threading.Lock()
+        self._reader: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._latest = None
+        self._fresh = False
 
     def list_devices(self) -> list[tuple[str, str]]:
         if self.backend == "dshow":
@@ -89,25 +120,53 @@ class OpenCVCamera:
         if not cap.isOpened():
             cap.release()
             raise CameraError(f"Could not open camera {camera_id}")
+        if self.backend == "dshow":
+            request_compressed_video(cap)
         self._cap = cap
+        self._stop.clear()
+        self._reader = threading.Thread(target=self._read_loop, name="camera-reader", daemon=True)
+        self._reader.start()
+
+    def _read_loop(self) -> None:
+        while not self._stop.is_set():
+            with self._lock:
+                cap = self._cap
+                if cap is None:
+                    return
+                ok, frame = cap.read()
+            if ok:
+                self._latest = frame
+                self._fresh = True
+                # Give apply() and close() a turn at the lock.
+                time.sleep(0.001)
+            else:
+                time.sleep(0.02)
 
     def apply(self, settings: CameraSettings) -> None:
-        if self._cap is None:
-            return
-        apply_capture_settings(self._cap, settings, self.backend)
+        with self._lock:
+            if self._cap is None:
+                return
+            apply_capture_settings(self._cap, settings, self.backend)
 
     def read(self):
-        if self._cap is None:
+        """The newest frame, or None when no new frame has arrived since the last call."""
+        if not self._fresh:
             return None
-        ok, frame = self._cap.read()
-        if not ok:
-            return None
-        return frame
+        self._fresh = False
+        return self._latest
 
     def close(self) -> None:
-        if self._cap is not None:
-            self._cap.release()
-            self._cap = None
+        self._stop.set()
+        reader = self._reader
+        if reader is not None and reader is not threading.current_thread():
+            reader.join(timeout=3.0)
+        self._reader = None
+        with self._lock:
+            if self._cap is not None:
+                self._cap.release()
+                self._cap = None
+        self._latest = None
+        self._fresh = False
 
     def is_open(self) -> bool:
         return self._cap is not None and bool(self._cap.isOpened())
