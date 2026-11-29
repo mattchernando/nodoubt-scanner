@@ -147,6 +147,10 @@ python -m pytest -v
 
 Tests mock the webcam and never call Scryfall. The GitHub Actions workflow runs the same suite on `windows-latest` with Python 3.12, then builds the folder (including `updater.exe`), runs `NoDoubtScanner.exe --self-check`, dry-runs an update through `updater.exe`, and uploads `NoDoubtScanner-win64.zip`. A `macos-latest` job runs the suite again, builds `NoDoubtScanner.app` with `build-macos.sh`, runs its self-check, and has the built updater replace a copy of the app.
 
+## Support
+
+NoDoubt Scanner is free. If it saves you time, tips are welcome on Cash App: [$mhernando](https://cash.app/$mhernando).
+
 ## License
 
 The code is released under the [MIT License](LICENSE). Copyright (c) 2026 Hernando Media LLC.
