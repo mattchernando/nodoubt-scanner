@@ -9,6 +9,7 @@ new has arrived since the last call.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
@@ -18,6 +19,12 @@ import cv2
 
 from nodoubt_scanner.camera_names import directshow_device_names, unique_labels
 from nodoubt_scanner.models import CameraSettings
+
+logger = logging.getLogger(__name__)
+
+# How long apply() and close() wait for the reader to let go of the capture.
+# A driver that never returns from a read would otherwise freeze the window.
+_LOCK_WAIT_SECONDS = 2.0
 
 # DirectShow uses 0.25 for manual exposure and 0.75 for auto. Other backends
 # use 0 and 1. See OpenCV's videoio documentation for CAP_PROP_AUTO_EXPOSURE.
@@ -143,10 +150,15 @@ class OpenCVCamera:
                 time.sleep(0.02)
 
     def apply(self, settings: CameraSettings) -> None:
-        with self._lock:
+        if not self._lock.acquire(timeout=_LOCK_WAIT_SECONDS):
+            logger.warning("The camera is not responding. Settings were not applied.")
+            return
+        try:
             if self._cap is None:
                 return
             apply_capture_settings(self._cap, settings, self.backend)
+        finally:
+            self._lock.release()
 
     def read(self):
         """The newest frame, or None when no new frame has arrived since the last call."""
@@ -161,10 +173,19 @@ class OpenCVCamera:
         if reader is not None and reader is not threading.current_thread():
             reader.join(timeout=3.0)
         self._reader = None
-        with self._lock:
-            if self._cap is not None:
-                self._cap.release()
-                self._cap = None
+        if self._lock.acquire(timeout=_LOCK_WAIT_SECONDS):
+            try:
+                if self._cap is not None:
+                    self._cap.release()
+                    self._cap = None
+            finally:
+                self._lock.release()
+        else:
+            # The reader is stuck inside the driver. Let go of the capture
+            # without releasing it. The reader is a daemon thread and ends
+            # with the process.
+            logger.warning("The camera is not responding. Closed without releasing it.")
+            self._cap = None
         self._latest = None
         self._fresh = False
 

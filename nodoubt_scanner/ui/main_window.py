@@ -1159,6 +1159,12 @@ class MainWindow(QMainWindow):
         if controller is not None:
             controller.shutdown()
         super().closeEvent(event)
+        # Qt normally quits when the last window closes, but that quit can be
+        # skipped, and the process then stays behind with no window, holding
+        # the camera and blocking updates. Ending the event loop here does
+        # not depend on it.
+        if event.isAccepted() and application is not None:
+            application.exit(0)
 
 
 def frame_to_qimage(frame) -> QImage | None:
