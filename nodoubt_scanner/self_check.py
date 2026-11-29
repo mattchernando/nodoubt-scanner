@@ -74,6 +74,20 @@ def _ensure_stdio() -> None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 
+def _check_ocr() -> None:
+    """Read one printed line with the bundled OCR models. Proves they were packaged."""
+    import cv2
+    import numpy as np
+
+    from nodoubt_scanner.recognition.ocr import RapidOcrEngine
+
+    image = np.full((120, 520, 3), 255, np.uint8)
+    cv2.putText(image, "SCAN 107", (20, 85), cv2.FONT_HERSHEY_SIMPLEX, 2.0, (0, 0, 0), 4, cv2.LINE_AA)
+    text = " ".join(line.text for line in RapidOcrEngine().read(image))
+    if "107" not in text:
+        raise RuntimeError(f"OCR read {text!r} instead of the test line")
+
+
 def self_check() -> int:
     probe: Path | None = None
     try:
@@ -145,6 +159,7 @@ def self_check() -> int:
             raise RuntimeError("HTTPS context has no CA certificates")
         if not callable(getattr(Ed25519PublicKey, "from_public_bytes", None)):
             raise RuntimeError("cryptography Ed25519 is not available")
+        _check_ocr()
 
         write_diagnostic(
             "ok "
@@ -156,6 +171,7 @@ def self_check() -> int:
             f"jsonl=ok "
             f"https=cas:{ca_count} "
             f"signing=cryptography "
+            f"ocr=ok "
             f"data={data} "
             f"frozen={int(is_frozen())}"
         )

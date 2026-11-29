@@ -34,6 +34,7 @@ def test_self_check_passes(monkeypatch, tmp_path):
     assert "jsonl=ok" in log
     assert "https=cas:" in log
     assert "signing=cryptography" in log
+    assert "ocr=ok" in log
     assert f"data={data}" in log
     assert "frozen=0" in log
     app = QApplication.instance()

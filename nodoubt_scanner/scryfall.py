@@ -588,6 +588,25 @@ class ScryfallCache:
             ).fetchall()
         return [_row_to_card(row) for row in rows]
 
+    def all_names(self) -> list[str]:
+        """Every distinct card name in the cache. Used to match OCR'd titles."""
+        with self.db.lock:
+            rows = self.db.conn.execute("SELECT DISTINCT name FROM cards").fetchall()
+        return [str(row[0]) for row in rows]
+
+    def printings_by_name(self, name: str) -> list[Card]:
+        """Every cached printing with exactly this name, English first."""
+        with self.db.lock:
+            rows = self.db.conn.execute(
+                """
+                SELECT * FROM cards
+                WHERE name = ? COLLATE NOCASE
+                ORDER BY CASE WHEN lang = 'en' THEN 0 ELSE 1 END, set_code, collector_number
+                """,
+                (name,),
+            ).fetchall()
+        return [_row_to_card(row) for row in rows]
+
     def search_name(self, query: str) -> list[Card]:
         """Local name search. The live API runs only when nothing matches."""
         text = query.strip()

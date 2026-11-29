@@ -2,7 +2,7 @@
 
 NoDoubtTCG webcam MTG card scanner for Windows and macOS. It runs on your own computer.
 
-Milestone 1 scans nothing automatically. It shows a live webcam preview, caches Scryfall's `default_cards` bulk file, lets you search for a printing and add it by hand, merges duplicate rows, and writes the two CSVs the shop imports.
+It shows a live webcam preview, finds the card in it, reads the title and the set code and collector number, and matches the exact Scryfall printing. It caches Scryfall's `default_cards` bulk file, also lets you search for a printing and add it by hand, merges duplicate rows, and writes the two CSVs the shop imports.
 
 ## Install and run (Windows, PowerShell)
 
@@ -39,6 +39,24 @@ To build the Mac app yourself, on a Mac with Python 3.12:
 ```
 
 That writes `dist/NoDoubtScanner.app` and `dist/NoDoubtScanner-macos-arm64.zip`.
+
+## Scanning
+
+Put a card under the camera. A green outline shows that the app has found it.
+
+- **Auto** capture reads the card once it has been still for about half a second, then ignores it until you take it away or put a different card on top.
+- **Manual** capture reads the card when you press Space or click **Scan card**.
+- Press `T` or click the **Capture** button to switch between the two.
+
+The app reads two things: the title, and the set code and collector number printed at the bottom left. When they agree on one printing it is added as a row. When the app is less than 85% sure, for example because the card has several printings and the bottom line was not readable, nothing is added. The possible printings are listed and highlighted in the Add a card panel, best guess first. Pick one and click Add, or press Space to scan again.
+
+Text recognition runs on your computer with RapidOCR. No image leaves the machine.
+
+For the best results:
+
+- Set the camera to 1920 x 1080 and bring the card close enough to fill most of the preview. The bottom-left line is only a few pixels tall at 1280 x 720, so at that size the app often has to ask which printing.
+- Use a plain background that is darker or lighter than the card border.
+- Avoid glare on the title and the bottom-left corner.
 
 ## Themes
 
