@@ -152,3 +152,106 @@ def test_device_names_are_empty_off_windows(monkeypatch):
 
     monkeypatch.setattr(os, "name", "posix")
     assert directshow_device_names() == []
+
+
+class _FakeCapture:
+    """Stands in for cv2.VideoCapture. Each read takes ``delay`` seconds."""
+
+    def __init__(self, index, api, delay=0.01):
+        self.index = index
+        self.api = api
+        self.delay = delay
+        self.props = {}
+        self.reads = 0
+        self.released = False
+
+    def isOpened(self):
+        return not self.released
+
+    def set(self, prop, value):
+        self.props[prop] = value
+        return True
+
+    def read(self):
+        import time
+
+        import numpy as np
+
+        time.sleep(self.delay)
+        self.reads += 1
+        return True, np.full((4, 4, 3), self.reads % 250, np.uint8)
+
+    def release(self):
+        self.released = True
+
+
+def _wait_for_frame(camera, timeout=2.0):
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        frame = camera.read()
+        if frame is not None:
+            return frame
+        time.sleep(0.005)
+    return None
+
+
+def test_frames_are_read_in_the_background(monkeypatch):
+    created = []
+
+    def capture(index, api):
+        created.append(_FakeCapture(index, api))
+        return created[-1]
+
+    monkeypatch.setattr(cv2, "VideoCapture", capture)
+    monkeypatch.setattr(os, "name", "nt")
+    camera = OpenCVCamera()
+    camera.open("0")
+    try:
+        assert _wait_for_frame(camera) is not None
+        assert created[0].props[cv2.CAP_PROP_FOURCC] == cv2.VideoWriter_fourcc(*"MJPG")
+        assert camera.is_open()
+    finally:
+        camera.close()
+    assert created[0].released
+    assert not camera.is_open()
+    assert camera.read() is None
+
+
+def test_read_does_not_wait_for_a_slow_camera(monkeypatch):
+    import time
+
+    monkeypatch.setattr(cv2, "VideoCapture", lambda index, api: _FakeCapture(index, api, delay=0.3))
+    monkeypatch.setattr(os, "name", "nt")
+    camera = OpenCVCamera()
+    camera.open("0")
+    try:
+        assert _wait_for_frame(camera) is not None
+        started = time.monotonic()
+        for _ in range(20):
+            camera.read()
+        assert time.monotonic() - started < 0.1
+        assert camera.read() is None
+    finally:
+        camera.close()
+
+
+def test_settings_can_be_applied_while_frames_are_read(monkeypatch):
+    created = []
+
+    def capture(index, api):
+        created.append(_FakeCapture(index, api))
+        return created[-1]
+
+    monkeypatch.setattr(cv2, "VideoCapture", capture)
+    monkeypatch.setattr(os, "name", "nt")
+    camera = OpenCVCamera()
+    camera.open("0")
+    try:
+        _wait_for_frame(camera)
+        camera.apply(CameraSettings(camera_id="0", width=1920, height=1080))
+        assert created[0].props[cv2.CAP_PROP_FRAME_WIDTH] == 1920
+        assert _wait_for_frame(camera) is not None
+    finally:
+        camera.close()
