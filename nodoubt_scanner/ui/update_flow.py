@@ -3,6 +3,10 @@
 A startup check only sets a status hint. The Check for updates button is
 allowed to show a dialog. Neither path installs while the camera is open,
 and a network failure does not raise.
+
+Only one download runs at a time. A second request while one is running is
+ignored, the button is disabled, and progress is shown, because the zip is
+large and a silent wait looks like nothing happened.
 """
 
 from __future__ import annotations
@@ -49,16 +53,35 @@ class _CheckThread(QThread):
 class _DownloadThread(QThread):
     downloaded = Signal(str)
     failed = Signal(str)
+    progressed = Signal(int, int)
 
-    def __init__(self, release):
-        super().__init__()
+    def __init__(self, release, parent=None):
+        # The parent keeps the thread object alive until Qt deletes it. A
+        # running QThread that Python garbage-collects aborts the app.
+        super().__init__(parent)
         self.release = release
+        self._percent = -1
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        """Stop at the next chunk. Used when the window closes mid-download."""
+        self._cancelled = True
+
+    def _progress(self, received: int, total: int) -> None:
+        if self._cancelled:
+            raise UpdateError("The update download was cancelled.")
+        percent = int(received * 100 / total) if total else 0
+        if percent != self._percent:
+            self._percent = percent
+            self.progressed.emit(percent, total)
 
     def run(self) -> None:
         from nodoubt_scanner.paths import app_data_dir
 
         try:
-            path = download_verified_release(self.release, app_data_dir() / "updates")
+            path = download_verified_release(
+                self.release, app_data_dir() / "updates", progress=self._progress
+            )
         except UpdateError as exc:
             self.failed.emit(str(exc))
             return
@@ -96,16 +119,26 @@ class UpdateController:
     def start_quiet_check(self) -> None:
         self._start_check(interactive=False)
 
+    def is_downloading(self) -> bool:
+        return self._download_thread is not None and self._download_thread.isRunning()
+
     def check_now(self) -> None:
+        if self.is_downloading():
+            self.window.show_status("The update is already downloading. Please wait.")
+            return
         if capture_is_running(self.window.camera):
             QMessageBox.information(self.window, "Update deferred", CAPTURE_DEFER_MESSAGE)
             return
         self._start_check(interactive=True)
 
     def shutdown(self) -> None:
-        for thread in (self._check_thread, self._download_thread):
-            if thread is not None and thread.isRunning():
-                thread.wait(2000)
+        download = self._download_thread
+        if download is not None and download.isRunning():
+            download.cancel()
+            download.wait(15000)
+        check = self._check_thread
+        if check is not None and check.isRunning():
+            check.wait(2000)
 
     def _start_check(self, *, interactive: bool) -> None:
         if self._check_thread is not None and self._check_thread.isRunning():
@@ -181,23 +214,51 @@ class UpdateController:
         return False
 
     def _download(self, release) -> None:
-        thread = _DownloadThread(release)
+        if self.is_downloading():
+            self.window.show_status("The update is already downloading. Please wait.")
+            return
+        thread = _DownloadThread(release, self.window)
         thread.downloaded.connect(self._on_downloaded)
         thread.failed.connect(self._on_download_failed)
+        thread.progressed.connect(self._on_progress)
+        thread.finished.connect(thread.deleteLater)
         self._download_thread = thread
         self.window._download_thread = thread
-        self.window.show_status("Downloading update…")
+        self._set_downloading(True)
+        self.window.show_status("Downloading update. This can take a few minutes…")
         thread.start()
 
-    def _on_download_failed(self, message: str) -> None:
+    def _set_downloading(self, active: bool) -> None:
+        button = getattr(self.window, "update_button", None)
+        if button is None:
+            return
+        button.setEnabled(not active)
+        button.setText("Downloading update…" if active else "Check for updates")
+
+    def _on_progress(self, percent: int, total: int) -> None:
         if getattr(self.window, "_closing", False):
             return
+        if total:
+            megabytes = total / (1024 * 1024)
+            self.window.show_status(f"Downloading update: {percent}% of {megabytes:.0f} MB")
+            self.window.update_button.setText(f"Downloading {percent}%")
+        else:
+            self.window.show_status("Downloading update…")
+
+    def _on_download_failed(self, message: str) -> None:
+        self._download_thread = None
+        if getattr(self.window, "_closing", False):
+            return
+        self._set_downloading(False)
         self.window.show_status("Update was not installed")
         QMessageBox.warning(self.window, "Update", message)
 
     def _on_downloaded(self, zip_path: str) -> None:
+        self._download_thread = None
         if getattr(self.window, "_closing", False):
             return
+        self._set_downloading(False)
+        self.window.show_status("Update downloaded and verified. Installing…")
         if capture_is_running(self.window.camera):
             QMessageBox.information(self.window, "Update deferred", CAPTURE_DEFER_MESSAGE)
             return

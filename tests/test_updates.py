@@ -208,3 +208,42 @@ def test_redirect_sends_no_authorization_header():
 def test_download_error_type_is_an_update_error():
     assert issubclass(ChecksumError, UpdateError)
     assert issubclass(MissingChecksumError, ChecksumError)
+
+
+def test_download_reports_progress(tmp_path):
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from nodoubt_scanner.updates import HttpTransport
+
+    payload = bytes(range(256)) * 1300
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        seen: list[tuple[int, int]] = []
+        status, body = HttpTransport().request(
+            f"http://127.0.0.1:{server.server_port}/zip",
+            {},
+            60,
+            lambda received, total: seen.append((received, total)),
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert status == 200
+    assert body == payload
+    assert len(seen) >= 2
+    assert seen[-1] == (len(payload), len(payload))
+    assert [received for received, _total in seen] == sorted(received for received, _total in seen)
