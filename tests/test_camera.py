@@ -255,3 +255,34 @@ def test_settings_can_be_applied_while_frames_are_read(monkeypatch):
         assert _wait_for_frame(camera) is not None
     finally:
         camera.close()
+
+
+def test_close_and_apply_do_not_wait_forever_for_a_stuck_camera(monkeypatch):
+    import threading
+    import time
+
+    from nodoubt_scanner import camera as camera_module
+
+    stuck = threading.Event()
+
+    class _StuckCapture(_FakeCapture):
+        def read(self):
+            stuck.wait(30)
+            return False, None
+
+    monkeypatch.setattr(cv2, "VideoCapture", lambda index, api: _StuckCapture(index, api))
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(camera_module, "_LOCK_WAIT_SECONDS", 0.1)
+    camera = OpenCVCamera()
+    camera.open("0")
+    try:
+        time.sleep(0.05)
+        started = time.monotonic()
+        camera.apply(CameraSettings(camera_id="0", width=1920, height=1080))
+        assert time.monotonic() - started < 1.0
+        started = time.monotonic()
+        camera.close()
+        assert time.monotonic() - started < 5.0
+        assert not camera.is_open()
+    finally:
+        stuck.set()

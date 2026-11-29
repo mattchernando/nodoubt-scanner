@@ -165,3 +165,24 @@ def _window(camera, db, tmp_path):
         SettingsStore(db),
         auto_refresh=False,
     )
+
+
+def test_closing_the_window_ends_the_event_loop(qapp, db, tmp_path):
+    from PySide6.QtCore import QTimer
+
+    # With Qt's own quit-on-close turned off, only the window can end the loop.
+    before = qapp.quitOnLastWindowClosed()
+    qapp.setQuitOnLastWindowClosed(False)
+    window = _window(FakeCamera(), db, tmp_path)
+    try:
+        window.show()
+        QTimer.singleShot(0, window.close)
+        guard = QTimer()
+        guard.setSingleShot(True)
+        guard.timeout.connect(lambda: qapp.exit(99))
+        guard.start(5000)
+        assert qapp.exec() == 0
+        guard.stop()
+    finally:
+        qapp.setQuitOnLastWindowClosed(before)
+        window.close()
