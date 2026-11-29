@@ -7,6 +7,7 @@ from typing import Protocol
 
 import cv2
 
+from nodoubt_scanner.camera_names import directshow_device_names, unique_labels
 from nodoubt_scanner.models import CameraSettings
 
 # DirectShow uses 0.25 for manual exposure and 0.75 for auto. Other backends
@@ -64,6 +65,12 @@ class OpenCVCamera:
         self._cap = None
 
     def list_devices(self) -> list[tuple[str, str]]:
+        if self.backend == "dshow":
+            # Windows knows each device's name, and asking is much faster than
+            # opening every index to see whether it exists.
+            names = directshow_device_names()
+            if names:
+                return [(str(index), label) for index, label in enumerate(unique_labels(names))]
         api = cv2.CAP_DSHOW if self.backend == "dshow" else cv2.CAP_ANY
         found: list[tuple[str, str]] = []
         for index in range(self.max_index):

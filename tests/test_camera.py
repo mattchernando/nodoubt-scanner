@@ -80,6 +80,7 @@ def test_list_devices_probes_directshow_on_windows(monkeypatch):
 
     monkeypatch.setattr(cv2, "VideoCapture", _Capture)
     monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr("nodoubt_scanner.camera.directshow_device_names", lambda: [])
     camera = OpenCVCamera(max_index=4)
     assert camera.list_devices() == [("0", "Camera 0"), ("2", "Camera 2")]
     assert [item.api for item in created] == [cv2.CAP_DSHOW] * 4
@@ -125,3 +126,29 @@ def test_camera_settings_round_trip_in_sqlite(db):
     assert (second.width, second.exposure_auto, second.focus_auto) == (640, True, True)
     assert reopened.load_last_camera_id() == "0"
     assert reopened.load_camera("9") is None
+
+
+def test_windows_devices_are_listed_by_name_without_opening_them(monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("listing by name must not open a camera")
+
+    monkeypatch.setattr(cv2, "VideoCapture", refuse)
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(
+        "nodoubt_scanner.camera.directshow_device_names",
+        lambda: ["c922 Pro Stream Webcam", "OBS Virtual Camera", "", "OBS Virtual Camera"],
+    )
+    camera = OpenCVCamera()
+    assert camera.list_devices() == [
+        ("0", "c922 Pro Stream Webcam"),
+        ("1", "OBS Virtual Camera"),
+        ("2", "Camera 2"),
+        ("3", "OBS Virtual Camera (2)"),
+    ]
+
+
+def test_device_names_are_empty_off_windows(monkeypatch):
+    from nodoubt_scanner.camera_names import directshow_device_names
+
+    monkeypatch.setattr(os, "name", "posix")
+    assert directshow_device_names() == []

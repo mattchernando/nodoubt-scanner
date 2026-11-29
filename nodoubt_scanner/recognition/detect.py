@@ -20,6 +20,9 @@ _CARD_RATIO = 63.0 / 88.0
 _RATIO_TOLERANCE = 0.16
 _MIN_FRAME_FRACTION = 0.04
 _MAX_FRAME_FRACTION = 0.97
+# The outline is searched for in a copy this many pixels on its long side.
+# Searching a full 1080p frame costs up to 90 ms, which stalls the preview.
+_SEARCH_SIZE = 480
 
 
 def find_card_quad(frame: np.ndarray) -> np.ndarray | None:
@@ -30,13 +33,17 @@ def find_card_quad(frame: np.ndarray) -> np.ndarray | None:
     """
     if frame is None or frame.ndim != 3 or frame.shape[0] < 40 or frame.shape[1] < 40:
         return None
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    scale = min(1.0, _SEARCH_SIZE / max(frame.shape[0], frame.shape[1]))
+    small = frame
+    if scale < 1.0:
+        small = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     gray = cv2.GaussianBlur(gray, (5, 5), 0)
-    frame_area = float(frame.shape[0] * frame.shape[1])
+    frame_area = float(small.shape[0] * small.shape[1])
     for mask in _edge_masks(gray):
         quad = _largest_card_quad(mask, frame_area)
         if quad is not None:
-            return quad
+            return quad / scale
     return None
 
 

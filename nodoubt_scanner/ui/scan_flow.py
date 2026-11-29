@@ -24,6 +24,8 @@ from nodoubt_scanner.recognition.matcher import Recognition, Recognizer
 
 logger = logging.getLogger(__name__)
 
+# Look for the card on every third preview frame, about ten times a second.
+_DETECT_EVERY = 3
 _OUTLINE_READY = (90, 200, 120)
 _OUTLINE_BUSY = (60, 190, 230)
 
@@ -64,6 +66,7 @@ class ScanController(QObject):
         self._frame: np.ndarray | None = None
         self._quad: np.ndarray | None = None
         self._missing = 0
+        self._frames = 0
         self.auto = True
         self.busy = False
         self.pending: Recognition | None = None
@@ -103,6 +106,17 @@ class ScanController(QObject):
     def on_frame(self, frame: np.ndarray) -> np.ndarray:
         """Take one preview frame. Returns the frame to show, with the card outlined."""
         self._frame = frame
+        self._frames += 1
+        if self._frames % _DETECT_EVERY == 1 or _DETECT_EVERY == 1:
+            self._look_for_card(frame)
+        if self._quad is None:
+            return frame
+        shown = frame.copy()
+        colour = _OUTLINE_BUSY if self.busy else _OUTLINE_READY
+        cv2.polylines(shown, [self._quad.astype(np.int32)], True, colour, 3, cv2.LINE_AA)
+        return shown
+
+    def _look_for_card(self, frame: np.ndarray) -> None:
         self._quad = find_card_quad(frame)
         if self._quad is None:
             self._gate.update(None, self._clock(), 1.0)
@@ -110,21 +124,20 @@ class ScanController(QObject):
             # The card that was waiting for a pick has been taken away.
             if self._missing >= self._gate.absent_frames:
                 self.clear_pending()
-            return frame
+            return
         self._missing = 0
         if self.auto and not self.busy and self.pending is None:
             diagonal = float(np.hypot(frame.shape[0], frame.shape[1]))
             signature = difference_hash(deskew(frame, self._quad))
             if self._gate.update(self._quad, self._clock(), diagonal, signature):
                 self.capture()
-        shown = frame.copy()
-        colour = _OUTLINE_BUSY if self.busy else _OUTLINE_READY
-        cv2.polylines(shown, [self._quad.astype(np.int32)], True, colour, 3, cv2.LINE_AA)
-        return shown
 
     def capture(self) -> None:
         if self.busy:
             return
+        if self._frame is not None:
+            # The outline on screen can be a few frames old. Look again now.
+            self._quad = find_card_quad(self._frame)
         if self._frame is None or self._quad is None:
             self.window.show_status("No card found in the preview")
             return
