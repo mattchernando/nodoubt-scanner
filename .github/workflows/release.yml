@@ -140,14 +140,24 @@ jobs:
           if (-not $minisign) { throw "x86_64\minisign.exe was not in the 0.12 Windows zip." }
           $keyPath = Join-Path $env:RUNNER_TEMP "minisign.key"
           $utf8 = New-Object System.Text.UTF8Encoding $false
-          [System.IO.File]::WriteAllText($keyPath, $env:MINISIGN_SECRET_KEY, $utf8)
+          # Rebuild the key file from the long base64 line, so a paste that lost
+          # its comment line, its line break, or picked up spaces still loads.
+          $secretText = $env:MINISIGN_SECRET_KEY
+          $keyLine = [regex]::Match($secretText, '[A-Za-z0-9+/]{200,}={0,2}')
+          $lineCount = ($secretText -split "`n").Count
+          Write-Host "MINISIGN_SECRET_KEY: $($secretText.Length) characters on $lineCount line(s); key line found: $($keyLine.Success)"
+          if (-not $keyLine.Success) {
+            throw "MINISIGN_SECRET_KEY has no minisign secret key line. Paste the whole minisign.key file, not minisign.pub."
+          }
+          [System.IO.File]::WriteAllText($keyPath, "untrusted comment: minisign encrypted secret key`n$($keyLine.Value)`n", $utf8)
+          $password = "$($env:MINISIGN_SECRET_KEY_PASSWORD)".Trim("`r", "`n")
           try {
             foreach ($zip in Get-ChildItem -LiteralPath dist -Filter "NoDoubtScanner-*.zip") {
               $sig = "$($zip.FullName).minisig"
-              if ([string]::IsNullOrEmpty($env:MINISIGN_SECRET_KEY_PASSWORD)) {
+              if ([string]::IsNullOrEmpty($password)) {
                 & $minisign.FullName -S -W -s $keyPath -m $zip.FullName -x $sig
               } else {
-                $env:MINISIGN_SECRET_KEY_PASSWORD | & $minisign.FullName -S -s $keyPath -m $zip.FullName -x $sig
+                $password | & $minisign.FullName -S -s $keyPath -m $zip.FullName -x $sig
               }
               if ($LASTEXITCODE -ne 0) { throw "minisign failed on $($zip.Name)." }
               if (-not (Test-Path -LiteralPath $sig)) { throw "minisign did not write $sig" }
