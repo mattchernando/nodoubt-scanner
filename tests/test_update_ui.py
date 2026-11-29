@@ -76,3 +76,57 @@ def test_post_update_check_uses_self_check(monkeypatch):
     from nodoubt_scanner.app import main
 
     assert main(["nodoubt", "--post-update-check"]) == 7
+
+
+def test_a_second_download_request_is_ignored_while_one_runs(qapp, db, tmp_path, monkeypatch):
+    import threading
+
+    from nodoubt_scanner.ui import update_flow
+    from nodoubt_scanner.updates import Release, ReleaseAsset
+
+    started = []
+    release_download = threading.Event()
+
+    def slow_download(release, dest_dir, *, progress=None):
+        started.append(release)
+        progress(50, 100)
+        release_download.wait(10)
+        return tmp_path / "NoDoubtScanner-win64.zip"
+
+    spawned = []
+    monkeypatch.setattr(update_flow, "download_verified_release", slow_download)
+    monkeypatch.setattr(update_flow, "spawn_updater", lambda *args: spawned.append(args))
+    monkeypatch.setattr(update_flow, "capture_is_running", lambda camera: False)
+    monkeypatch.setenv("NODOUBT_DATA_DIR", str(tmp_path / "data"))
+    window = _window(db, tmp_path)
+    try:
+        controller = window.update_controller
+        release = Release(
+            tag="v9.9.9",
+            version="9.9.9",
+            zip_asset=ReleaseAsset("NoDoubtScanner-win64.zip", "http://example.test/zip"),
+            sha_asset=None,
+        )
+        controller._download(release)
+        first = controller._download_thread
+        assert first is not None
+        assert not window.update_button.isEnabled()
+        controller._download(release)
+        controller.check_now()
+        assert controller._download_thread is first
+        for _ in range(200):
+            qapp.processEvents()
+            if started and window.update_button.text() == "Downloading 50%":
+                break
+            first.wait(10)
+        assert len(started) == 1
+        assert window.update_button.text() == "Downloading 50%"
+        assert "already downloading" in window._status_label.text() or "50%" in window._status_label.text()
+        release_download.set()
+        first.wait(5000)
+        for _ in range(50):
+            qapp.processEvents()
+        assert len(spawned) == 1
+    finally:
+        release_download.set()
+        window.close()

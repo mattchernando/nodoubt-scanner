@@ -20,7 +20,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Protocol
 
 from nodoubt_scanner import target
 from nodoubt_scanner.minisign import (
@@ -282,24 +282,37 @@ def parse_release(body: bytes) -> Release:
     )
 
 
+Progress = Callable[[int, int], None]
+
+
 def download_verified_release(
     release: Release,
     dest_dir: Path,
     *,
     transport: Transport | None = None,
+    progress: Progress | None = None,
 ) -> Path:
-    """Download the zip, verify it, and return the path. Deletes it on failure."""
+    """Download the zip, verify it, and return the path. Deletes it on failure.
+
+    ``progress`` is called with (bytes so far, total bytes) while the zip
+    downloads. The total is 0 when the server does not send a length.
+    """
     client = transport if transport is not None else HttpTransport()
     dest_dir.mkdir(parents=True, exist_ok=True)
     name = release.zip_asset.name
     partial = dest_dir / f"{name}.partial"
     final = dest_dir / name
     try:
-        status, body = client.request(
-            release.zip_asset.url,
-            _download_headers(),
-            DOWNLOAD_TIMEOUT,
-        )
+        if progress is not None and isinstance(client, HttpTransport):
+            status, body = client.request(
+                release.zip_asset.url, _download_headers(), DOWNLOAD_TIMEOUT, progress
+            )
+        else:
+            status, body = client.request(
+                release.zip_asset.url,
+                _download_headers(),
+                DOWNLOAD_TIMEOUT,
+            )
         if status in {403, 429}:
             raise UpdateError(RATE_LIMIT_MESSAGE)
         if status == 401:
@@ -399,15 +412,29 @@ def _download_headers() -> dict[str, str]:
 class HttpTransport:
     """urllib-free client so a test can block ``urlopen`` and still use a mock."""
 
-    def request(self, url: str, headers: dict[str, str], timeout: float) -> tuple[int, bytes]:
-        return _request_with_redirects(url, headers, timeout)
+    def request(
+        self,
+        url: str,
+        headers: dict[str, str],
+        timeout: float,
+        progress: Progress | None = None,
+    ) -> tuple[int, bytes]:
+        return _request_with_redirects(url, headers, timeout, progress)
 
 
-def _request_with_redirects(url: str, headers: dict[str, str], timeout: float) -> tuple[int, bytes]:
+_CHUNK_BYTES = 256 * 1024
+
+
+def _request_with_redirects(
+    url: str,
+    headers: dict[str, str],
+    timeout: float,
+    progress: Progress | None = None,
+) -> tuple[int, bytes]:
     current = url
     outgoing = dict(headers)
     for _ in range(5):
-        status, body, location, current_host = _request_once(current, outgoing, timeout)
+        status, body, location, current_host = _request_once(current, outgoing, timeout, progress)
         if status not in {301, 302, 303, 307, 308} or not location:
             return status, body
         next_url = urllib.parse.urljoin(current, location)
@@ -426,6 +453,7 @@ def _request_once(
     url: str,
     headers: dict[str, str],
     timeout: float,
+    progress: Progress | None = None,
 ) -> tuple[int, bytes, str | None, str]:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.hostname:
@@ -448,9 +476,20 @@ def _request_once(
     try:
         connection.request("GET", path, headers=headers)
         response = connection.getresponse()
-        body = response.read()
         location = response.getheader("Location")
-        return int(response.status), body, location, parts.netloc
+        if progress is None or int(response.status) != 200:
+            return int(response.status), response.read(), location, parts.netloc
+        total = int(response.getheader("Content-Length") or 0)
+        chunks: list[bytes] = []
+        received = 0
+        while True:
+            chunk = response.read(_CHUNK_BYTES)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            received += len(chunk)
+            progress(received, total)
+        return int(response.status), b"".join(chunks), location, parts.netloc
     finally:
         connection.close()
 
