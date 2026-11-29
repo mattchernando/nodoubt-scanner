@@ -738,6 +738,10 @@ QListWidget {
     outline: 0;
 }
 QListWidget:focus { border: 2px solid {focus}; }
+QListWidget[attention="true"] {
+    background: {flagged-bg};
+    border: 2px solid {flagged-bar};
+}
 QListWidget::item {
     padding: 6px 8px;
     border-left: 3px solid transparent;

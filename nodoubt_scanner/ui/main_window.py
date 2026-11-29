@@ -62,6 +62,7 @@ from nodoubt_scanner.ui.theme import (
     open_settings,
     save_theme_name,
 )
+from nodoubt_scanner.ui.scan_flow import ScanController
 from nodoubt_scanner.ui.update_flow import UpdateController
 from nodoubt_scanner.version import POWERED_BY
 
@@ -150,9 +151,12 @@ class MainWindow(QMainWindow):
         auto_refresh: bool = True,
         auto_check_updates: bool = False,
         qt_settings: QSettings | None = None,
+        recognizer=None,
+        scan_async: bool = True,
     ):
         super().__init__()
         self.catalog = catalog
+        self.scan = ScanController(self, recognizer=recognizer, run_async=scan_async)
         self.sku_map = sku_map
         self.session = session
         self.camera = camera
@@ -331,10 +335,12 @@ class MainWindow(QMainWindow):
         self.focus_auto.toggled.connect(self._push_camera_settings)
         self.focus.valueChanged.connect(self._push_camera_settings)
 
+        buttons = self.scan.buttons()
         self.camera_toggle = QPushButton("Start camera")
         self.camera_toggle.setObjectName("secondaryButton")
         self.camera_toggle.clicked.connect(self._toggle_camera)
-        layout.addWidget(self.camera_toggle)
+        buttons.addWidget(self.camera_toggle, 1)
+        layout.addLayout(buttons)
         return frame
 
     def _slider_row(self, box: QCheckBox, slider: QSlider) -> QHBoxLayout:
@@ -712,7 +718,7 @@ class MainWindow(QMainWindow):
             if self.preview.pixmap() is None or self.preview.pixmap().isNull():
                 self.preview.setText("No signal")
             return
-        image = frame_to_qimage(frame)
+        image = frame_to_qimage(self.scan.on_frame(frame))
         if image is None:
             return
         self._last_image = image
@@ -753,23 +759,46 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self.show_status(f"Search failed: {exc}")
             return
-        self._results = cards
+        self.scan.clear_pending()
+        self._list_printings(cards)
+        self.show_status(f"{len(cards)} printing(s)")
+
+    def _list_printings(self, cards: list[Card]) -> None:
+        self._results = list(cards)
         self.results.clear()
         for card in cards:
             self.results.addItem(
                 f"{card.name} — {card.set_code.upper()} #{card.collector_number} ({card.rarity})"
             )
-        self.show_status(f"{len(cards)} printing(s)")
+
+    def show_candidates(self, cards: list[Card], *, title: str = "") -> None:
+        """List a scan's possible printings, best first, and highlight the list."""
+        self._list_printings(cards)
+        if cards:
+            self.results.setCurrentRow(0)
+        if title:
+            self.search_box.setText(title)
+        self._set_results_attention(True)
+
+    def clear_candidate_highlight(self) -> None:
+        self._set_results_attention(False)
+
+    def _set_results_attention(self, wanted: bool) -> None:
+        self.results.setProperty("attention", "true" if wanted else "false")
+        self._polish(self.results)
 
     def _add_selected(self) -> None:
         index = self.results.currentRow()
         if index < 0 or index >= len(self._results):
             self.show_status("Select a printing first")
             return
-        self.add_printing(self._results[index])
+        pending = self.scan.pending
+        language = pending.language if pending is not None else None
+        self.scan.clear_pending()
+        self.add_printing(self._results[index], language=language)
 
-    def add_printing(self, card: Card) -> ScanRow:
-        language = self.language.currentText().strip() or "en"
+    def add_printing(self, card: Card, *, language: str | None = None) -> ScanRow:
+        language = language or self.language.currentText().strip() or "en"
         row = row_from_card(
             card,
             condition=str(self.condition.currentData()),
@@ -1125,6 +1154,7 @@ class MainWindow(QMainWindow):
             pass
         if self._refresh_thread is not None and self._refresh_thread.isRunning():
             self._refresh_thread.wait(2000)
+        self.scan.shutdown()
         controller = getattr(self, "update_controller", None)
         if controller is not None:
             controller.shutdown()

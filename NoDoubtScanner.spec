@@ -27,8 +27,13 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 script = os.path.join(SPECPATH, "nodoubt_scanner", "__main__.py")
 
-datas = collect_data_files("nodoubt_scanner") + collect_data_files("certifi")
-hiddenimports = collect_submodules("nodoubt_scanner")
+# rapidocr ships its ONNX models and YAML config as package data.
+datas = (
+    collect_data_files("nodoubt_scanner")
+    + collect_data_files("certifi")
+    + collect_data_files("rapidocr")
+)
+hiddenimports = collect_submodules("nodoubt_scanner") + collect_submodules("rapidocr")
 hiddenimports.extend(
     [
         "sqlite3",
@@ -95,6 +100,10 @@ if sys.platform in _PLATFORM_PLUGINS:
         raise SystemExit("PyInstaller did not collect the certifi CA bundle (cacert.pem).")
     if not any("cryptography" in dest for dest in lowered):
         raise SystemExit("PyInstaller did not collect cryptography (Ed25519 signature checks).")
+    if not any("rapidocr" in dest and dest.endswith(".onnx") for dest in lowered):
+        raise SystemExit("PyInstaller did not collect the RapidOCR models (.onnx).")
+    if not any("onnxruntime" in dest for dest in lowered):
+        raise SystemExit("PyInstaller did not collect onnxruntime.")
 
 pyz = PYZ(a.pure)
 exe = EXE(

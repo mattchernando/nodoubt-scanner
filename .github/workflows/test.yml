@@ -88,6 +88,7 @@ jobs:
           if ($logText -notmatch "jsonl=ok") { throw "self-check did not decode gzip JSONL" }
           if ($logText -notmatch "https=cas:[1-9]") { throw "self-check did not build an HTTPS context" }
           if ($logText -notmatch "signing=cryptography") { throw "self-check did not report cryptography" }
+          if ($logText -notmatch "ocr=ok") { throw "self-check did not read text with the bundled OCR" }
           if ($logText -notlike "*$dataDir*") {
             throw "data directory was not $dataDir"
           }
@@ -155,6 +156,7 @@ jobs:
           grep -q "jsonl=ok" "$LOG"
           grep -Eq "https=cas:[1-9]" "$LOG"
           grep -q "signing=cryptography" "$LOG"
+          grep -q "ocr=ok" "$LOG"
           grep -q "Library/Application Support/NoDoubtScanner" "$LOG"
           "$APP/Contents/Frameworks/updater" --help > /dev/null
           ls dist/NoDoubtScanner-macos-*.zip
