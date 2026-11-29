@@ -1,0 +1,186 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip
+      - name: Install requirements
+        run: python -m pip install -r requirements.txt
+      - name: Run pytest
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -v
+
+  package:
+    needs: pytest
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Build one-folder exe
+        shell: pwsh
+        run: .\build.ps1
+      - name: Smoke test frozen exe
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = Join-Path (Get-Location) "dist\NoDoubtScanner\NoDoubtScanner.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "Missing $exe" }
+          $folder = Split-Path -Parent $exe
+          foreach ($plugin in @("qwindows.dll", "qoffscreen.dll")) {
+            $found = Get-ChildItem -LiteralPath $folder -Recurse -Filter $plugin -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if (-not $found) { throw "$plugin was not packaged under $folder" }
+          }
+          $item = Get-Item -LiteralPath $exe
+          Write-Host ("NoDoubtScanner.exe bytes={0}" -f $item.Length)
+          Get-ChildItem -LiteralPath $folder -Recurse -Directory -Filter platforms | ForEach-Object {
+            Get-ChildItem -LiteralPath $_.FullName | ForEach-Object { Write-Host ("plugin {0}" -f $_.Name) }
+          }
+
+          # The frozen exe has to import its own Qt, OpenCV, and SQLite.
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:\PYTHONPATH -ErrorAction SilentlyContinue
+          Remove-Item Env:\PYTHONHOME -ErrorAction SilentlyContinue
+          Remove-Item Env:\NODOUBT_DATA_DIR -ErrorAction SilentlyContinue
+
+          $log = Join-Path $env:TEMP "NoDoubtScanner-self-check.log"
+          if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
+          $proc = Start-Process -FilePath $exe -ArgumentList "--self-check" -WorkingDirectory $folder -PassThru
+          if (-not $proc.WaitForExit(120000)) {
+            try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
+            throw "self-check timed out"
+          }
+          if (Test-Path -LiteralPath $log) {
+            Write-Host "self-check log:"
+            Get-Content -LiteralPath $log
+          } else {
+            throw "self-check did not write $log"
+          }
+          $logText = Get-Content -LiteralPath $log -Raw
+          $dataDir = Join-Path $env:LOCALAPPDATA "NoDoubtScanner"
+          if ($proc.ExitCode -ne 0) { throw "self-check exited $($proc.ExitCode)" }
+          if ($logText -notmatch "(?m)^ok ") { throw "self-check log was not ok" }
+          if ($logText -notmatch "frozen=1") { throw "self-check did not run frozen" }
+          if ($logText -notmatch "qt=") { throw "self-check did not import Qt" }
+          if ($logText -notmatch "opencv=") { throw "self-check did not import OpenCV" }
+          if ($logText -notmatch "sqlite=") { throw "self-check did not import SQLite" }
+          if ($logText -notmatch "jsonl=ok") { throw "self-check did not decode gzip JSONL" }
+          if ($logText -notmatch "https=cas:[1-9]") { throw "self-check did not build an HTTPS context" }
+          if ($logText -notmatch "signing=cryptography") { throw "self-check did not report cryptography" }
+          if ($logText -notlike "*$dataDir*") {
+            throw "data directory was not $dataDir"
+          }
+          $updater = Join-Path $folder "updater.exe"
+          if (-not (Test-Path -LiteralPath $updater)) { throw "Missing $updater" }
+          $versionFile = Join-Path $folder "version.txt"
+          if (-not (Test-Path -LiteralPath $versionFile)) { throw "Missing $versionFile" }
+          $updaterProc = Start-Process -FilePath $updater -ArgumentList "--help" -WorkingDirectory $folder -PassThru
+          if (-not $updaterProc.WaitForExit(120000)) {
+            try { Stop-Process -Id $updaterProc.Id -Force -ErrorAction SilentlyContinue } catch {}
+            throw "updater --help timed out"
+          }
+          if ($updaterProc.ExitCode -ne 0) { throw "updater --help exited $($updaterProc.ExitCode)" }
+          $listing = & tar.exe -tf (Join-Path (Get-Location) "dist\NoDoubtScanner-win64.zip")
+          $listingText = $listing -join "`n"
+          if ($listingText -notmatch "updater\.exe") { throw "zip is missing updater.exe" }
+          if ($listingText -notmatch "version\.txt") { throw "zip is missing version.txt" }
+          Write-Host "self-check passed"
+      - name: Dry-run update with updater.exe
+        shell: pwsh
+        env:
+          NODOUBT_UPDATER_EXE: dist\NoDoubtScanner\updater.exe
+          QT_QPA_PLATFORM: offscreen
+        run: .\.venv\Scripts\python.exe -m pytest -v tests/test_update_e2e.py::test_dry_run_with_built_updater_exe
+      - name: Upload Windows build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: NoDoubtScanner-win64.zip
+          path: dist/NoDoubtScanner-win64.zip
+          if-no-files-found: error
+
+  macos:
+    needs: pytest
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Run pytest
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -v
+      - name: Build the app bundle
+        run: PYTHON=python ./build-macos.sh
+      - name: Smoke test the built app
+        timeout-minutes: 5
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          APP="dist/NoDoubtScanner.app"
+          LOG="${TMPDIR:-/tmp}/NoDoubtScanner-self-check.log"
+          rm -f "$LOG"
+          "$APP/Contents/MacOS/NoDoubtScanner" --self-check
+          echo "self-check log:"
+          cat "$LOG"
+          grep -q "^ok " "$LOG"
+          grep -q "frozen=1" "$LOG"
+          grep -q "jsonl=ok" "$LOG"
+          grep -Eq "https=cas:[1-9]" "$LOG"
+          grep -q "signing=cryptography" "$LOG"
+          grep -q "Library/Application Support/NoDoubtScanner" "$LOG"
+          "$APP/Contents/Frameworks/updater" --help > /dev/null
+          ls dist/NoDoubtScanner-macos-*.zip
+      - name: Update a copy with the built updater
+        timeout-minutes: 5
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -uo pipefail
+          APPS="$RUNNER_TEMP/Applications"
+          mkdir -p "$APPS"
+          ditto dist/NoDoubtScanner.app "$APPS/NoDoubtScanner.app"
+          cp dist/NoDoubtScanner.app/Contents/Frameworks/updater "$RUNNER_TEMP/updater"
+          ZIP="$(ls "$PWD"/dist/NoDoubtScanner-macos-*.zip)"
+          "$RUNNER_TEMP/updater" --pid 0 --zip "$ZIP" --install-dir "$APPS/NoDoubtScanner.app" --log "$RUNNER_TEMP/updater.log"
+          code=$?
+          cat "$RUNNER_TEMP/updater.log"
+          # The updater starts the new app once it is installed. Stop it here.
+          pkill -f "$APPS/NoDoubtScanner.app" || true
+          if [ "$code" -ne 0 ]; then echo "updater exited $code"; exit 1; fi
+          test -d "$APPS/NoDoubtScanner.app.old"
+          test -x "$APPS/NoDoubtScanner.app/Contents/MacOS/NoDoubtScanner"
+          codesign --verify --deep "$APPS/NoDoubtScanner.app"
+      - name: Upload macOS build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: NoDoubtScanner-macos
+          path: dist/NoDoubtScanner-macos-*.zip
+          if-no-files-found: error

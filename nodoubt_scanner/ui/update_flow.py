@@ -1,0 +1,214 @@
+"""Check for updates, then hand the install to the updater.
+
+A startup check only sets a status hint. The Check for updates button is
+allowed to show a dialog. Neither path installs while the camera is open,
+and a network failure does not raise.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+
+from PySide6.QtCore import QThread, Signal
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
+
+from nodoubt_scanner.paths import install_dir, is_frozen
+from nodoubt_scanner.updates import (
+    CAPTURE_DEFER_MESSAGE,
+    UpdateCheck,
+    capture_is_running,
+    check_for_update,
+    download_verified_release,
+    install_block_reason,
+    quiet_notice,
+)
+from nodoubt_scanner.updates import UpdateError
+from nodoubt_scanner.updater import UpdaterError, spawn_updater
+from nodoubt_scanner.version import about_text
+
+logger = logging.getLogger(__name__)
+
+
+class _CheckThread(QThread):
+    result_ready = Signal(object)
+
+    def run(self) -> None:
+        try:
+            result = check_for_update()
+        except Exception as exc:
+            logger.info("Update check stopped (%s)", type(exc).__name__)
+            result = UpdateCheck(
+                state="error",
+                current="",
+                message="The update check failed. Nothing was installed.",
+            )
+        self.result_ready.emit(result)
+
+
+class _DownloadThread(QThread):
+    downloaded = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, release):
+        super().__init__()
+        self.release = release
+
+    def run(self) -> None:
+        from nodoubt_scanner.paths import app_data_dir
+
+        try:
+            path = download_verified_release(self.release, app_data_dir() / "updates")
+        except UpdateError as exc:
+            self.failed.emit(str(exc))
+            return
+        except Exception as exc:
+            logger.info("Update download stopped (%s)", type(exc).__name__)
+            self.failed.emit(f"The update could not be downloaded ({type(exc).__name__}).")
+            return
+        self.downloaded.emit(str(path))
+
+
+class UpdateController:
+    def __init__(self, window):
+        self.window = window
+        self._check_thread: _CheckThread | None = None
+        self._download_thread: _DownloadThread | None = None
+        self._interactive = False
+        self.notice = QLabel("")
+        self.notice.setObjectName("statusText")
+        self.notice.setContentsMargins(0, 0, 12, 0)
+
+    def install(self) -> None:
+        help_menu = self.window.title_bar.help_menu
+        check_action = help_menu.addAction("Check for updates…")
+        check_action.setObjectName("actionCheckForUpdates")
+        check_action.triggered.connect(self.check_now)
+        about_action = help_menu.addAction("About NoDoubt Scanner")
+        about_action.setObjectName("actionAbout")
+        about_action.triggered.connect(self.show_about)
+        # Index 0 keeps the update hint to the left of the Powered by label.
+        self.window.statusBar().insertPermanentWidget(0, self.notice)
+
+    def show_about(self) -> None:
+        QMessageBox.information(self.window, "About NoDoubt Scanner", about_text())
+
+    def start_quiet_check(self) -> None:
+        self._start_check(interactive=False)
+
+    def check_now(self) -> None:
+        if capture_is_running(self.window.camera):
+            QMessageBox.information(self.window, "Update deferred", CAPTURE_DEFER_MESSAGE)
+            return
+        self._start_check(interactive=True)
+
+    def shutdown(self) -> None:
+        for thread in (self._check_thread, self._download_thread):
+            if thread is not None and thread.isRunning():
+                thread.wait(2000)
+
+    def _start_check(self, *, interactive: bool) -> None:
+        if self._check_thread is not None and self._check_thread.isRunning():
+            if interactive:
+                self.window.show_status("Already checking for updates")
+            return
+        self._interactive = interactive
+        thread = _CheckThread(self.window)
+        thread.result_ready.connect(self._on_check)
+        self._check_thread = thread
+        self.window._update_thread = thread
+        thread.start()
+
+    def _on_check(self, result: UpdateCheck) -> None:
+        if getattr(self.window, "_closing", False):
+            return
+        notice = quiet_notice(result)
+        self.notice.setText(notice or "")
+        if not self._interactive:
+            return
+        if result.state == "available" and result.release is not None:
+            self._prompt_install(result)
+            return
+        if result.state == "rate_limited":
+            QMessageBox.warning(self.window, "Update", result.message)
+            return
+        QMessageBox.information(self.window, "Update", result.message)
+
+    def _prompt_install(self, result: UpdateCheck) -> None:
+        if capture_is_running(self.window.camera):
+            QMessageBox.information(self.window, "Update deferred", CAPTURE_DEFER_MESSAGE)
+            return
+        block = install_block_reason(
+            frozen=is_frozen(),
+            install_override=bool(os.environ.get("NODOUBT_INSTALL_DIR")),
+            capture_running=False,
+            install_dir=install_dir(),
+        )
+        if block:
+            QMessageBox.information(self.window, "Update", f"{result.message}\n\n{block}")
+            return
+        answer = QMessageBox.question(
+            self.window,
+            "Update",
+            f"{result.message}\n\nDownload and install it now?",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if not self._offer_save():
+            return
+        if capture_is_running(self.window.camera):
+            QMessageBox.information(self.window, "Update deferred", CAPTURE_DEFER_MESSAGE)
+            return
+        self._download(result.release)
+
+    def _offer_save(self) -> bool:
+        rows = getattr(self.window.session, "rows", [])
+        if not rows:
+            return True
+        box = QMessageBox(self.window)
+        box.setWindowTitle("Save session")
+        box.setText("Save the current session before updating?")
+        box.setInformativeText("Save uses Export CSVs. Cancel keeps this version.")
+        save_button = box.addButton("Save…", QMessageBox.ButtonRole.AcceptRole)
+        skip_button = box.addButton("Don't save", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is save_button:
+            return bool(self.window._export())
+        if clicked is skip_button:
+            return True
+        return False
+
+    def _download(self, release) -> None:
+        thread = _DownloadThread(release)
+        thread.downloaded.connect(self._on_downloaded)
+        thread.failed.connect(self._on_download_failed)
+        self._download_thread = thread
+        self.window._download_thread = thread
+        self.window.show_status("Downloading update…")
+        thread.start()
+
+    def _on_download_failed(self, message: str) -> None:
+        if getattr(self.window, "_closing", False):
+            return
+        self.window.show_status("Update was not installed")
+        QMessageBox.warning(self.window, "Update", message)
+
+    def _on_downloaded(self, zip_path: str) -> None:
+        if getattr(self.window, "_closing", False):
+            return
+        if capture_is_running(self.window.camera):
+            QMessageBox.information(self.window, "Update deferred", CAPTURE_DEFER_MESSAGE)
+            return
+        from pathlib import Path
+
+        try:
+            spawn_updater(Path(zip_path), install_dir())
+        except (UpdaterError, OSError) as exc:
+            QMessageBox.critical(self.window, "Update", str(exc))
+            return
+        self.window.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()

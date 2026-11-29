@@ -1,0 +1,5 @@
+PySide6>=6.6
+opencv-python-headless>=4.9
+certifi
+cryptography>=42
+pytest>=8.0

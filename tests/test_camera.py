@@ -1,0 +1,127 @@
+"""Camera controls are applied and stored per camera. No device is opened."""
+
+import os
+
+import cv2
+
+from nodoubt_scanner.camera import OpenCVCamera, apply_capture_settings
+from nodoubt_scanner.models import CameraSettings
+from nodoubt_scanner.settings_store import SettingsStore
+
+
+class _PropCap:
+    def __init__(self):
+        self.props: list[tuple[int, float]] = []
+
+    def set(self, prop, value):
+        self.props.append((int(prop), float(value)))
+        return True
+
+
+def test_apply_manual_exposure_and_focus_on_directshow():
+    cap = _PropCap()
+    settings = CameraSettings(
+        camera_id="0",
+        width=1920,
+        height=1080,
+        exposure=-8,
+        exposure_auto=False,
+        focus=40,
+        focus_auto=False,
+    )
+    apply_capture_settings(cap, settings, backend="dshow")
+    props = dict(cap.props)
+    assert props[cv2.CAP_PROP_FRAME_WIDTH] == 1920
+    assert props[cv2.CAP_PROP_FRAME_HEIGHT] == 1080
+    assert props[cv2.CAP_PROP_AUTO_EXPOSURE] == 0.25
+    assert props[cv2.CAP_PROP_EXPOSURE] == -8
+    assert props[cv2.CAP_PROP_AUTOFOCUS] == 0
+    assert props[cv2.CAP_PROP_FOCUS] == 40
+
+
+def test_apply_auto_exposure_and_focus_skips_manual_values():
+    cap = _PropCap()
+    settings = CameraSettings(camera_id="0", exposure_auto=True, focus_auto=True)
+    apply_capture_settings(cap, settings, backend="dshow")
+    props = dict(cap.props)
+    assert props[cv2.CAP_PROP_AUTO_EXPOSURE] == 0.75
+    assert cv2.CAP_PROP_EXPOSURE not in props
+    assert props[cv2.CAP_PROP_AUTOFOCUS] == 1
+    assert cv2.CAP_PROP_FOCUS not in props
+
+
+def test_non_windows_auto_exposure_uses_zero_and_one():
+    cap = _PropCap()
+    apply_capture_settings(
+        cap,
+        CameraSettings(camera_id="0", exposure_auto=False, exposure=-4),
+        backend="any",
+    )
+    props = dict(cap.props)
+    assert props[cv2.CAP_PROP_AUTO_EXPOSURE] == 0.0
+    assert props[cv2.CAP_PROP_EXPOSURE] == -4
+
+
+def test_list_devices_probes_directshow_on_windows(monkeypatch):
+    created = []
+
+    class _Capture:
+        def __init__(self, index, api):
+            self.index = index
+            self.api = api
+            self.released = False
+            created.append(self)
+
+        def isOpened(self):
+            return self.index in (0, 2)
+
+        def release(self):
+            self.released = True
+
+    monkeypatch.setattr(cv2, "VideoCapture", _Capture)
+    monkeypatch.setattr(os, "name", "nt")
+    camera = OpenCVCamera(max_index=4)
+    assert camera.list_devices() == [("0", "Camera 0"), ("2", "Camera 2")]
+    assert [item.api for item in created] == [cv2.CAP_DSHOW] * 4
+    assert all(item.released for item in created)
+
+
+def test_camera_settings_round_trip_in_sqlite(db):
+    store = SettingsStore(db)
+    store.save_camera(
+        CameraSettings(
+            camera_id="0",
+            width=1920,
+            height=1080,
+            exposure=-8,
+            exposure_auto=False,
+            focus=40,
+            focus_auto=False,
+        )
+    )
+    store.save_camera(
+        CameraSettings(
+            camera_id="1",
+            width=640,
+            height=480,
+            exposure=-3,
+            exposure_auto=True,
+            focus=0,
+            focus_auto=True,
+        )
+    )
+    store.save_last_camera_id("0")
+    reopened = SettingsStore(db)
+    first = reopened.load_camera("0")
+    second = reopened.load_camera("1")
+    assert first is not None and second is not None
+    assert (first.width, first.height, first.exposure, first.exposure_auto) == (
+        1920,
+        1080,
+        -8,
+        False,
+    )
+    assert (first.focus, first.focus_auto) == (40, False)
+    assert (second.width, second.exposure_auto, second.focus_auto) == (640, True, True)
+    assert reopened.load_last_camera_id() == "0"
+    assert reopened.load_camera("9") is None

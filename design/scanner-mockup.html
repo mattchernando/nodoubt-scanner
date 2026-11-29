@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<!-- NoDoubt Scanner main-window mockup. Open with ?theme=dark (default), ?theme=light, or ?theme=monokai. See STYLE-SPEC.md for tokens and the Chrome screenshot command. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1600">
+  <title>NoDoubt Scanner</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <script>
+    (function () {
+      var t = new URLSearchParams(location.search).get("theme") || "dark";
+      if (t !== "light" && t !== "monokai") t = "dark";
+      document.documentElement.setAttribute("data-theme", t);
+    })();
+  </script>
+
+  <div class="window">
+    <header class="titlebar">
+      <svg class="app-mark" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 1.4L14.6 8 8 14.6 1.4 8 8 1.4z" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M8 5.2L10.8 8 8 10.8 5.2 8 8 5.2z" fill="currentColor"/>
+      </svg>
+      <div class="app-name">NoDoubt Scanner</div>
+      <div class="modes" title="Bulk sort is planned; the last-scanned panel becomes the pile label in that mode.">
+        <div class="mode is-on">Scan</div>
+        <div class="mode">Bulk sort</div>
+      </div>
+      <div class="title-spacer"></div>
+      <div class="themes" title="Theme (saved in the app with QSettings)">
+        <div class="theme" data-theme-opt="dark">Dark</div>
+        <div class="theme" data-theme-opt="light">Light</div>
+        <div class="theme" data-theme-opt="monokai">Monokai</div>
+      </div>
+      <div class="caption">
+        <button aria-label="Minimize">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+        </button>
+        <button aria-label="Maximize">
+          <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.2" y="1.2" width="7.6" height="7.6" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+        </button>
+        <button class="cap-close" aria-label="Close">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="top">
+
+        <!-- Camera -->
+        <section class="panel camera">
+          <div class="panel-hd">
+            <h2>Camera</h2>
+            <div class="hd-right">
+              <div class="seg" title="Capture mode (T)">
+                <button class="is-on">Auto</button>
+                <button>Manual</button>
+              </div>
+              <span class="key-combo"><kbd>T</kbd></span>
+              <span class="chip chip-ocr" title="Live OCR confidence"><span class="dot"></span>OCR 96%</span>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="cam-controls">
+              <div class="pickers">
+                <div class="combo" title="Camera"><span>Camera 2</span>
+                  <svg class="chev" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div class="combo" title="Resolution"><span>1280 × 720</span>
+                  <svg class="chev" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+              </div>
+              <div class="sliders-row">
+                <div class="exp">
+                  <label class="check"><span class="box"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5.2l2 2.1L8.2 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span> Auto exposure</label>
+                  <div class="slider is-auto"><div class="track"><div class="fill" style="width:58%"></div><div class="thumb" style="left:58%"></div></div></div>
+                </div>
+                <div class="foc">
+                  <label class="check"><span class="box"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5.2l2 2.1L8.2 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span> Auto focus</label>
+                  <div class="slider is-auto"><div class="track"><div class="fill" style="width:72%"></div><div class="thumb" style="left:72%"></div></div></div>
+                </div>
+              </div>
+            </div>
+            <div class="preview">
+              <img src="assets/camera-preview.png" alt="Live camera preview: Galvanic Discharge on the scan pad, detection brackets locked.">
+              <span class="badge badge-live"><span class="dot"></span>LIVE</span>
+              <span class="badge badge-res">1280 × 720</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Last scanned -->
+        <section class="panel last">
+          <div class="panel-hd">
+            <h2>Last scanned</h2>
+          </div>
+          <div class="panel-body">
+            <div class="card-frame">
+              <img src="assets/sheoldred.jpg" alt="Sheoldred, the Apocalypse (Dominaria United 107)">
+            </div>
+            <div class="last-meta">
+              <div class="cname">Sheoldred, the Apocalypse</div>
+              <div class="csub">DMU · 107 · Near Mint Foil</div>
+              <div class="csub">Pull · Conf 99%</div>
+              <div class="flags">
+                <span class="chip chip-value">Value</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Add a card -->
+        <section class="panel add">
+          <div class="panel-hd">
+            <h2>Add a card</h2>
+            <div class="hd-right">
+              <span class="key-combo"><kbd>Ctrl</kbd><span>+</span><kbd>F</kbd></span>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="row search-row">
+              <div class="input is-focus" role="textbox">
+                <span class="value">sheoldred</span>
+              </div>
+              <button class="btn btn-secondary">Search</button>
+            </div>
+
+            <div class="results">
+              <div class="result is-selected">
+                <img src="assets/sheoldred-sm.jpg" alt="">
+                <div>
+                  <div class="name">Sheoldred, the Apocalypse</div>
+                  <div class="meta">DMU · 107 · 2022</div>
+                </div>
+                <div class="rarity">Mythic</div>
+              </div>
+              <div class="result">
+                <img src="assets/sheoldred-promo-sm.jpg" alt="">
+                <div>
+                  <div class="name">Sheoldred, the Apocalypse</div>
+                  <div class="meta">PDMU · 107p · Promo</div>
+                </div>
+                <div class="rarity">Mythic</div>
+              </div>
+              <div class="result">
+                <img src="assets/sheoldred-alt-sm.jpg" alt="">
+                <div>
+                  <div class="name">Sheoldred, the Apocalypse</div>
+                  <div class="meta">DMU · 290 · Borderless</div>
+                </div>
+                <div class="rarity">Mythic</div>
+              </div>
+            </div>
+
+            <div class="add-grid">
+              <div class="field">
+                <label>Condition <kbd>1</kbd>–<kbd>5</kbd></label>
+                <div class="combo"><span>Near Mint</span>
+                  <svg class="chev" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+              </div>
+              <div class="field">
+                <label>Finish <kbd>F</kbd></label>
+                <div class="combo"><span>Foil</span>
+                  <svg class="chev" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+              </div>
+              <div class="field">
+                <label>Qty <kbd>+</kbd> <kbd>−</kbd></label>
+                <div class="spin">
+                  <span class="step">−</span>
+                  <span class="val">1</span>
+                  <span class="step">+</span>
+                </div>
+              </div>
+              <div class="field">
+                <label>Bin</label>
+                <div class="combo"><span>Pull</span>
+                  <svg class="chev" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+              </div>
+              <div class="field">
+                <label>Language</label>
+                <div class="combo"><span>en</span>
+                  <svg class="chev" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+              </div>
+              <div class="field" style="justify-content:flex-end">
+                <label>&nbsp;</label>
+                <button class="btn btn-primary" style="width:100%">Add</button>
+              </div>
+            </div>
+
+            <p class="hint">Same printing, condition, finish, language, and bin adds to quantity.</p>
+          </div>
+        </section>
+      </section>
+
+      <!-- Rows -->
+      <section class="panel rows">
+        <div class="panel-hd">
+          <h2>Rows</h2>
+          <div class="hd-right">
+            <span class="key-combo"><kbd>Ctrl</kbd><span>+</span><kbd>Z</kbd><span style="margin-left:2px">undo</span></span>
+          </div>
+        </div>
+        <div class="panel-body table-wrap">
+          <table>
+            <colgroup>
+              <col class="name">
+              <col class="setc">
+              <col class="num">
+              <col class="cond">
+              <col class="fin">
+              <col class="qty">
+              <col class="bin">
+              <col class="lang">
+              <col class="sku">
+              <col class="flags">
+            </colgroup>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th class="setc">Set</th>
+                <th class="num">Number</th>
+                <th>Condition</th>
+                <th>Finish</th>
+                <th class="qty">Qty</th>
+                <th class="bin">Bin</th>
+                <th class="lang">Lang</th>
+                <th class="mono">TCGplayer Id</th>
+                <th>Flags</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Galvanic Discharge</td>
+                <td class="setc mono">MH3</td>
+                <td class="num mono">122</td>
+                <td>Near Mint</td>
+                <td>Normal</td>
+                <td class="qty mono">3</td>
+                <td class="bin mono">1</td>
+                <td class="lang mono">en</td>
+                <td class="mono">9321841</td>
+                <td></td>
+              </tr>
+              <tr>
+                <td>Sol Ring</td>
+                <td class="setc mono">CMM</td>
+                <td class="num mono">56</td>
+                <td>Near Mint</td>
+                <td>Foil</td>
+                <td class="qty mono">2</td>
+                <td class="bin mono">1</td>
+                <td class="lang mono">en</td>
+                <td class="mono">7014428</td>
+                <td></td>
+              </tr>
+              <tr class="is-flagged">
+                <td>Ragavan, Nimble Pilferer</td>
+                <td class="setc mono">MH2</td>
+                <td class="num mono">138</td>
+                <td>Near Mint</td>
+                <td>Normal</td>
+                <td class="qty mono">1</td>
+                <td class="bin mono">Pull</td>
+                <td class="lang mono">en</td>
+                <td class="mono">4591203</td>
+                <td><span class="chip chip-value">Value</span></td>
+              </tr>
+              <tr>
+                <td>Counterspell</td>
+                <td class="setc mono">MH2</td>
+                <td class="num mono">267</td>
+                <td>Lightly Played</td>
+                <td>Normal</td>
+                <td class="qty mono">2</td>
+                <td class="bin mono">2</td>
+                <td class="lang mono">en</td>
+                <td class="mono">4592088</td>
+                <td></td>
+              </tr>
+              <tr class="is-flagged">
+                <td>Birds of Paradise</td>
+                <td class="setc mono">7ED</td>
+                <td class="num mono">233</td>
+                <td>Near Mint</td>
+                <td>Normal</td>
+                <td class="qty mono">1</td>
+                <td class="bin mono">1</td>
+                <td class="lang mono">en</td>
+                <td class="mono">1048821</td>
+                <td><span class="chip chip-conf">Low conf</span></td>
+              </tr>
+              <tr>
+                <td>Brainstorm</td>
+                <td class="setc mono">STA</td>
+                <td class="num mono">12</td>
+                <td>Near Mint</td>
+                <td>Etched</td>
+                <td class="qty mono">2</td>
+                <td class="bin mono">2</td>
+                <td class="lang mono">en</td>
+                <td class="mono">2419076</td>
+                <td></td>
+              </tr>
+              <tr>
+                <td>Swords to Plowshares</td>
+                <td class="setc mono">WHO</td>
+                <td class="num mono">212</td>
+                <td>Near Mint</td>
+                <td>Normal</td>
+                <td class="qty mono">4</td>
+                <td class="bin mono">1</td>
+                <td class="lang mono">en</td>
+                <td class="mono">5117740</td>
+                <td></td>
+              </tr>
+              <tr class="is-selected is-flagged">
+                <td>Sheoldred, the Apocalypse</td>
+                <td class="setc mono">DMU</td>
+                <td class="num mono">107</td>
+                <td>Near Mint</td>
+                <td>Foil</td>
+                <td class="qty mono">1</td>
+                <td class="bin mono">Pull</td>
+                <td class="lang mono">en</td>
+                <td class="mono">2776419</td>
+                <td><span class="chip chip-value">Value</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="toolbar">
+        <button class="btn btn-secondary">Import SKU map…</button>
+        <button class="btn btn-danger-ghost">Delete row</button>
+        <div class="counts">
+          <div><span class="k">Rows</span><span class="v">8</span></div>
+          <div><span class="k">Cards</span><span class="v">16</span></div>
+          <div><span class="k">USD ref</span><span class="v">$161.40</span></div>
+        </div>
+        <button class="btn btn-primary">
+          Export CSVs…
+          <span class="key-combo"><kbd>Ctrl</kbd><span>+</span><kbd>E</kbd></span>
+        </button>
+      </div>
+      <div class="status is-success">
+        <span class="dot"></span>
+        Added Sheoldred, the Apocalypse · Near Mint Foil · Pull
+      </div>
+    </footer>
+  </div>
+  <script>
+    (function () {
+      var t = document.documentElement.getAttribute("data-theme") || "dark";
+      document.querySelectorAll(".theme").forEach(function (el) {
+        el.classList.toggle("is-on", el.getAttribute("data-theme-opt") === t);
+      });
+    })();
+  </script>
+</body>
+</html>

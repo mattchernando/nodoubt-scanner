@@ -1,0 +1,5 @@
+# Fixture CSVs are byte fixtures (CRLF, no BOM). Do not renormalize line endings.
+tests/fixtures/*.csv -text linguist-language=CSV
+tests/fixtures/*.json -text
+# bash on macOS refuses a script with CRLF line endings.
+*.sh text eol=lf
